@@ -164,6 +164,7 @@
       <div id="bloque-dir" class="oculto">
         <label for="f-dir">Dirección</label>
         <input type="text" id="f-dir" autocomplete="street-address">
+        <div id="aviso-dir" class="aviso oculto">Usamos la última dirección que registraste con este número. Cámbiala si es otra.</div>
       </div>
 
       <div id="bloque-mesa" class="oculto">
@@ -220,6 +221,7 @@ const CONFIG = {
   whatsapp: "573015513793",            // número del restaurante con indicativo, sin + ni espacios
   csv: "https://docs.google.com/spreadsheets/d/e/2PACX-1vRwkFxfThwwIMrXCtqD0wEE0ZEssotYBcBH3S7O8XTP2S8HXqxyRaKXJ70rRsx1fRPpJWaigcES98Ae/pub?gid=362956041&single=true&output=csv",
   domicilio: 5500,                     // costo del domicilio
+  registro: "https://script.google.com/macros/s/AKfycby-kSNs5T7eISWXSrxWZKhLzTH7b3DlCUTbI60J5U54u8bA8uCt13wtounNiC4d9VZo/exec", // hoja "Pedidos Kosiaka"
   pagos: {
     Nequi:       { titulo: "Nequi",                         numero: "3017482600",  titular: "Jor Alb flo arc" },
     Bancolombia: { titulo: "Bancolombia Ahorros",           numero: "61666101021", titular: "Jorge Florez" },
@@ -429,6 +431,61 @@ function actualizarEntrega() {
   av.classList.toggle("oculto", v !== "A domicilio");
   av.textContent = "El domicilio cuesta " + fmt(CONFIG.domicilio) + " y se suma al total.";
   actualizarTotales();
+  buscarDireccion();
+}
+
+/* ---------- dirección recordada por número de WhatsApp ---------- */
+const dirCache = {};
+let dirTocada = false;
+
+async function buscarDireccion() {
+  if (!CONFIG.registro || $("#f-entrega").value !== "A domicilio" || dirTocada) return;
+  const tel = $("#f-tel").value.replace(/\D/g, "").slice(-10);
+  if (tel.length < 10) return;
+  try {
+    if (!(tel in dirCache)) {
+      const r = await fetch(CONFIG.registro + "?accion=cliente&tel=" + tel);
+      const d = await r.json();
+      dirCache[tel] = d.encontrado ? String(d.direccion || "") : "";
+    }
+    const dir = dirCache[tel];
+    if (dir && !dirTocada && !$("#f-dir").value) {
+      $("#f-dir").value = dir;
+      $("#aviso-dir").classList.remove("oculto");
+    }
+  } catch (e) { /* sin conexión con la hoja: el cliente escribe su dirección */ }
+}
+
+/* ---------- guardar el pedido en la hoja ---------- */
+let ultimoGuardado = { firma: "", t: 0 };
+
+function guardarPedido() {
+  if (!CONFIG.registro) return;
+  const ent = $("#f-entrega").value, pago = $("#f-pago").value;
+  const items = Object.entries(cart).map(([id, l]) => {
+    const pr = porId.get(id);
+    return { producto: pr.producto, cantidad: l.qty, precio: pr.precio, nota: l.note.trim() };
+  });
+  const datos = {
+    cliente: $("#f-nombre").value.trim(),
+    telefono: $("#f-tel").value.trim(),
+    entrega: ent,
+    direccion: ent === "A domicilio" ? $("#f-dir").value.trim() : "",
+    mesa: ent === "Comer dentro del local" ? $("#f-mesa").value.trim() : "",
+    pago: pago,
+    paga_con: pago === "Efectivo" ? pagaCon() : 0,
+    subtotal: subtotal(),
+    domicilio: costoDomicilio(),
+    total: total(),
+    observaciones: $("#f-obs").value.trim(),
+    items: items
+  };
+  const firma = JSON.stringify(datos);
+  if (firma === ultimoGuardado.firma && Date.now() - ultimoGuardado.t < 120000) return; // evita duplicar por doble toque
+  ultimoGuardado = { firma, t: Date.now() };
+  try {
+    fetch(CONFIG.registro, { method: "POST", mode: "no-cors", keepalive: true, body: firma }).catch(() => {});
+  } catch (e) {}
 }
 
 function actualizarPago() {
@@ -516,6 +573,7 @@ function enviar() {
   if (!$("#f-ok").checked) return fallo("Debes autorizar el uso de tus datos para enviar el pedido.", "#f-ok");
 
   const url = "https://wa.me/" + CONFIG.whatsapp + "?text=" + encodeURIComponent(construirMensaje());
+  guardarPedido();
   const w = window.open(url, "_blank");
   if (!w) window.location.href = url;
   $("#confirmacion").classList.remove("oculto");
@@ -525,6 +583,9 @@ function enviar() {
 $("#f-entrega").addEventListener("change", actualizarEntrega);
 $("#f-pago").addEventListener("change", actualizarPago);
 $("#f-paga").addEventListener("input", actualizarCambio);
+$("#f-dir").addEventListener("input", () => { dirTocada = true; $("#aviso-dir").classList.add("oculto"); });
+$("#f-tel").addEventListener("input", () => { if ($("#f-tel").value.replace(/\D/g, "").length >= 10) buscarDireccion(); });
+$("#f-tel").addEventListener("change", buscarDireccion);
 $("#enviar").addEventListener("click", enviar);
 $("#ir-pedido").addEventListener("click", () => $("#pedido").scrollIntoView());
 $("#vaciar").addEventListener("click", () => {
