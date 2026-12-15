@@ -118,7 +118,7 @@
   #error{color:var(--chili); font-weight:700; margin:14px 0 0; min-height:1.4em}
   #enviar{width:100%; margin-top:10px; padding:16px; font-size:1.15rem; background:var(--chili); color:#fff; border-color:var(--ink)}
   #enviar:hover{background:#b81e32}
-  #confirmacion{background:#e4f4e9; border:2px solid var(--ok); border-radius:10px; padding:14px 16px; margin-top:14px}
+  #confirmacion{background:#fff6d6; border:3px solid var(--chili); font-size:1.1rem; border-radius:10px; padding:14px 16px; margin-top:14px}
 
   #barra{
     position:fixed; left:0; right:0; bottom:0; padding:10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
@@ -215,8 +215,8 @@
       <p id="error" role="alert"></p>
       <button type="button" class="btn" id="enviar">Enviar pedido por WhatsApp</button>
       <div id="confirmacion" class="oculto">
-        <strong>Se abrió WhatsApp con tu pedido.</strong><br>
-        Toca <em>Enviar</em> allí y espera nuestra confirmación de recibido. ¡Gracias!
+        <strong>Falta un paso: toca Enviar en WhatsApp.</strong><br>
+        Luego, por favor espera nuestra confirmación de que recibimos tu pedido. Sin esa confirmación, el pedido no está tomado.
       </div>
     </div>
   </section>
@@ -641,7 +641,7 @@ async function buscarDireccion() {
 /* ---------- guardar el pedido en la hoja ---------- */
 let ultimoGuardado = { firma: "", t: 0 };
 
-function guardarPedido() {
+function guardarPedido(k) {
   if (!CONFIG.registro) return;
   const ent = $("#f-entrega").value, pago = $("#f-pago").value;
   const items = Object.values(cart).map((l) => ({
@@ -649,10 +649,11 @@ function guardarPedido() {
     nota: [...textos(l.sel), l.note.trim()].filter(Boolean).join(" | ")
   }));
   const datos = {
+    consecutivo: k,
     cliente: $("#f-nombre").value.trim(),
-    telefono: $("#f-tel").value.trim(),
+    telefono: telefono(),
     entrega: ent,
-    direccion: ent === "A domicilio" ? $("#f-dir").value.trim() : "",
+    direccion: ent === "A domicilio" ? direccion() : "",
     mesa: ent === "Comer dentro del local" ? $("#f-mesa").value.trim() : "",
     pago: pago,
     paga_con: pago === "Efectivo" ? pagaCon() : 0,
@@ -705,37 +706,59 @@ function fallo(msg, campo) {
   if (campo) { $(campo).focus(); }
 }
 
-/* Mensaje pensado para imprimir en el tiquete, en el orden en que se despacha */
-function construirMensaje() {
-  const ent = $("#f-entrega").value, pago = $("#f-pago").value, raya = "------------------------------";
+/* ---------- datos limpios ---------- */
+// 10 dígitos, sin +57. Si el número es de otro país, se deja como lo escribieron.
+function telefono() {
+  const v = $("#f-tel").value.trim(), n = v.replace(/\D/g, "");
+  return /^(57)?3\d{9}$/.test(n) ? n.slice(-10) : v;
+}
+// Quita "Antioquia" y "Colombia" del final, que el celular agrega solo
+function direccion() {
+  let d = $("#f-dir").value.trim(), antes;
+  do { antes = d; d = d.replace(/[\s,.-]+(antioquia|colombia)[\s,.]*$/i, "").trim(); } while (d !== antes);
+  return d.charAt(0).toUpperCase() + d.slice(1);
+}
+
+/* ---------- consecutivo K1, K2, K3… (lo reparte la hoja de pedidos) ---------- */
+async function pedirConsecutivo() {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 7000);
+  try {
+    const r = await fetch(CONFIG.registro + "?accion=consecutivo&t=" + Date.now(), { signal: c.signal });
+    const n = Number(String((await r.json()).consecutivo || "").replace(/\D/g, ""));
+    return n > 0 ? "K" + n : "";
+  } catch (e) { return ""; }
+  finally { clearTimeout(t); }
+}
+
+/* ---------- mensaje de WhatsApp ---------- */
+const ESPERA = "Por favor espera nuestra confirmación de que recibimos tu pedido.";
+
+function construirMensaje(k) {
+  const ent = $("#f-entrega").value, pago = $("#f-pago").value, raya = "-----------------------------";
   const hora = new Date().toLocaleTimeString("es-CO", { timeZone: "America/Bogota", hour: "numeric", minute: "2-digit" });
-  const L = ["PEDIDO KOSIAKA - " + hora];
-  L.push(ent === "A domicilio" ? "DOMICILIO" : ent === "Comer dentro del local" ? "COMER EN MESA" : "RECOGER EN EL LOCAL");
-  L.push("");
-  if (ent === "A domicilio") L.push("Dirección: " + $("#f-dir").value.trim());
-  if (ent === "Comer dentro del local") L.push("Mesa: " + $("#f-mesa").value.trim());
-  L.push("Celular: " + $("#f-tel").value.trim());
-  L.push("Nombre: " + $("#f-nombre").value.trim());
-  L.push(raya);
+  const L = [];
+  if (k) L.push("🔖 *" + k + "*");
+  L.push("🕐 *Hora:* " + hora, "");
+  L.push("📦 *Entrega:* " + (ent === "A domicilio" ? "Domicilio" : ent === "Comer dentro del local" ? "Comer en el local" : "Recoger en el local"));
+  if (ent === "A domicilio") L.push("📍 *Dirección:* " + direccion());
+  if (ent === "Comer dentro del local") L.push("🪑 *Mesa:* " + $("#f-mesa").value.trim());
+  L.push("", "📞 *Número:* " + telefono(), "👤 *Nombre:* " + $("#f-nombre").value.trim(), "", "🍽️ *Platos:*");
   for (const l of Object.values(cart)) {
-    L.push(l.qty + " x " + porId.get(l.id).producto + " - " + fmt(unitario(l) * l.qty));
-    for (const t of textos(l.sel)) L.push("   > " + t);
-    if (l.note.trim()) L.push("   > Nota: " + l.note.trim());
+    L.push("• " + l.qty + " × " + porId.get(l.id).producto + " — " + fmt(unitario(l)) + (l.qty > 1 ? " c/u" : ""));
+    for (const t of textos(l.sel)) L.push("   ➤ " + t);
+    if (l.note.trim()) L.push("   ➤ " + l.note.trim());
   }
-  L.push(raya);
-  if (costoDomicilio()) L.push("Domicilio: " + fmt(costoDomicilio()));
-  L.push("TOTAL: " + fmt(total()));
-  L.push("Pago: " + (pago === "Llave" ? "Llave (otros bancos)" : pago));
-  if (pago === "Efectivo") {
-    L.push("Paga con: " + fmt(pagaCon()));
-    L.push("Devuelta: " + fmt(Math.max(0, pagaCon() - total())));
-  }
+  L.push("", "💰 *Total:* " + fmt(total()), "", "💳 *Forma de Pago:* " + (pago === "Llave" ? "Llave (otros bancos)" : pago));
+  if (pago === "Efectivo") L.push("💵 *Paga con:* " + fmt(pagaCon()), "↩️ *Devuelta:* " + fmt(Math.max(0, pagaCon() - total())));
   const obs = $("#f-obs").value.trim();
-  if (obs) L.push("", "", "", "- - - - - - - - - - - - - - -", "OBSERVACIONES: " + obs);
+  if (obs) L.push("", "", raya, "📝 *Extras:*", obs, raya);
+  L.push("", "⚠️ " + ESPERA);
   return L.join("\n");
 }
 
-function enviar() {
+let enviando = false, ultimoK = { firma: "", k: "" };
+async function enviar() {
+  if (enviando) return;
   $("#error").textContent = "";
   $("#confirmacion").classList.add("oculto");
   if (!Object.keys(cart).length) return fallo("Agrega al menos un producto.");
@@ -743,7 +766,7 @@ function enviar() {
   if (!$("#f-tel").value.trim()) return fallo("Escribe tu número de WhatsApp.", "#f-tel");
   const ent = $("#f-entrega").value;
   if (!ent) return fallo("Elige el tipo de entrega.", "#f-entrega");
-  if (ent === "A domicilio" && !$("#f-dir").value.trim()) return fallo("Escribe la dirección de entrega.", "#f-dir");
+  if (ent === "A domicilio" && !direccion()) return fallo("Escribe la dirección de entrega.", "#f-dir");
   if (ent === "Comer dentro del local" && !$("#f-mesa").value.trim()) return fallo("Escribe el número de mesa.", "#f-mesa");
   const pago = $("#f-pago").value;
   if (!pago) return fallo("Elige el tipo de pago.", "#f-pago");
@@ -753,11 +776,18 @@ function enviar() {
   }
   if (!$("#f-ok").checked) return fallo("Debes autorizar el uso de tus datos para enviar el pedido.", "#f-ok");
 
-  const url = "https://wa.me/" + CONFIG.whatsapp + "?text=" + encodeURIComponent(construirMensaje());
-  guardarPedido();
-  const w = window.open(url, "_blank");
-  if (!w) window.location.href = url;
-  $("#confirmacion").classList.remove("oculto");
+  const btn = $("#enviar"), rotulo = btn.textContent;
+  enviando = true; btn.disabled = true; btn.textContent = "Preparando tu pedido…";
+  try {
+    // Si el cliente toca dos veces con el mismo pedido, conserva el mismo número
+    const firma = JSON.stringify([cart, telefono(), total()]);
+    if (ultimoK.firma !== firma || !ultimoK.k) ultimoK = { firma, k: await pedirConsecutivo() };
+    const url = "https://wa.me/" + CONFIG.whatsapp + "?text=" + encodeURIComponent(construirMensaje(ultimoK.k));
+    guardarPedido(ultimoK.k);
+    $("#confirmacion").classList.remove("oculto");
+    const w = window.open(url, "_blank");
+    if (!w) window.location.href = url;
+  } finally { enviando = false; btn.disabled = false; btn.textContent = rotulo; }
 }
 
 /* ---------- eventos ---------- */
