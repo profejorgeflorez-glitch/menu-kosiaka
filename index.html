@@ -67,6 +67,22 @@
   .step button{width:44px; height:44px; border:0; background:var(--sun); font-size:1.4rem; font-weight:700; cursor:pointer}
   .step span{min-width:36px; text-align:center; font-weight:700}
 
+  .en-pedido{font-size:.85rem; color:var(--ok); font-weight:700; white-space:nowrap}
+  .detalle{margin:4px 0 0; padding:0; list-style:none; font-size:.95rem}
+
+  dialog{border:2px solid var(--ink); border-radius:12px; padding:0; width:min(480px, calc(100vw - 24px)); max-height:88vh; background:var(--paper); color:var(--ink)}
+  dialog::backdrop{background:rgba(0,0,0,.6)}
+  .op-cab{background:var(--sun); border-bottom:2px solid var(--ink); padding:14px 16px}
+  .op-cab h2{font-size:1.2rem}
+  .op-cuerpo{padding:4px 16px 12px}
+  .op-cuerpo fieldset{border:0; border-top:1px solid var(--line); margin:0; padding:4px 0 14px}
+  .op-cuerpo fieldset:first-child{border-top:0}
+  .op-cuerpo legend{font-weight:800; padding:10px 0 0}
+  .op-pie{position:sticky; bottom:0; background:var(--paper); border-top:2px solid var(--ink); padding:12px 16px; display:flex; gap:10px; flex-wrap:wrap}
+  .op-pie .btn.si{flex:1; background:var(--chili); color:#fff}
+  .op-error{flex-basis:100%; margin:0; color:var(--chili); font-weight:700}
+  .op-error:empty{display:none}
+
   #pedido{margin-top:28px}
   #pedido > h2{font-size:1.7rem; margin-bottom:12px}
   .card{background:var(--paper); border:2px solid var(--ink); border-radius:10px; padding:16px; margin-bottom:14px}
@@ -208,6 +224,8 @@
   <footer>Kosiaka · Medellín</footer>
 </main>
 
+<dialog id="opciones" aria-labelledby="op-titulo"></dialog>
+
 <div id="barra" class="oculto">
   <button type="button" id="ir-pedido">
     <span id="barra-cant">0 productos</span>
@@ -228,11 +246,46 @@ const CONFIG = {
     Llave:       { titulo: "Llave (NO es Nequi)",           numero: "3017482600",  titular: "Jor Alb flo arc" }
   }
 };
+
+/* ============ OPCIONES: sabores, lecherita, chimichurri ============
+   En cada sabor, el número es el RECARGO sobre el precio de la hoja.
+   0 = sin recargo.  null = ese sabor no se vende en ese tamaño.       */
+const SABORES = [
+  // sabor                  personal      mediana        mediana 2.0
+  ["Napolitana",            0,            0,             0],
+  ["Peperoni",              0,            0,             0],
+  ["Salami",                0,            0,             0],
+  ["Salami y Peperoni",     0,            0,             0],
+  ["Hawaiana",              0,            0,             0],
+  ["Pollo con Champiñones", 0,            0,             0],
+  ["Jamón y Queso",         0,            0,             0],
+  ["Carnes",                0,            0,             0],
+  ["Ranchera",              0,            0,             0],
+  ["Mexicana",              0,            0,             0],
+  ["Vegetales",             0,            0,             0],
+  ["Paisa",                 0,            0,             0],
+  ["Queso y Tocineta",      0,            0,             0],
+  ["Pollo BBQ",             0,            0,             0],
+  ["Teriyaki",              0,            0,             0]
+];
+const RECARGO_MITAD = [0, 0, 0];     // mitad y mitad: personal, mediana, mediana 2.0
+const SABORES_MITAD = SABORES.map((s) => s[0]);   // todos los sabores
+const SABORES_PROMO = ["Napolitana","Peperoni","Hawaiana","Ranchera","Vegetales","Paisa","Salami","Salami y Peperoni","Pollo con Champiñones","Jamón y Queso","Carnes"];
+const PROMO_SOLO_PRIMERA = ["Paisa","Pollo con Champiñones","Carnes"];   // en promo, solo en la pizza 1
+
+// Preguntas de sí o no. "categoria" y "producto" deben escribirse igual que en la hoja.
+const EXTRAS = [
+  { categoria: "Chuzos",         producto: "*",                    pregunta: "¿Deseas chimichurri?",                    texto: "CON CHIMICHURRI" },
+  { categoria: "Carnes",         producto: "*",                    pregunta: "¿Deseas chimichurri?",                    texto: "CON CHIMICHURRI" },
+  { categoria: "Hamburguesas",   producto: "Hamburguesa de Pollo", pregunta: "¿Deseas la pechuga apanada?",             texto: "PECHUGA APANADA" },
+  { categoria: "Otras Delicias", producto: "Arepa con todo",       pregunta: "¿Cambiar los maicitos por tocineta?",     texto: "TOCINETA EN VEZ DE MAICITOS" },
+  { categoria: "Perros",         producto: "Machacalengue",        pregunta: "¿Lo quieres sin cebolla?",                texto: "SIN CEBOLLA" }
+];
 /* ================================================================ */
 
 const $ = (s) => document.querySelector(s);
 const fmt = (n) => "$" + Math.round(n).toLocaleString("es-CO");
-const KEY = "kosiaka_pedido_v1";
+const KEY = "kosiaka_pedido_v2";
 
 let productos = [];
 const porId = new Map();
@@ -264,6 +317,116 @@ function parseCSV(text) {
   }
   if (cur !== "" || row.length) { row.push(cur); rows.push(row); }
   return rows;
+}
+
+/* ---------- opciones de cada producto ---------- */
+const norm = (t) => String(t).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim();
+
+function opcionesDe(p) {
+  if (/pizza/.test(norm(p.categoria))) {
+    const n = norm(p.producto), promo = n.match(/promocion\s*(\d)/);
+    if (promo) return { pizzas: Number(promo[1]), promo: true };
+    const tam = /2\.0/.test(n) ? 2 : /personal/.test(n) ? 0 : /median/.test(n) ? 1 : -1;
+    return tam < 0 ? null : { pizzas: 1, tam };
+  }
+  const extras = EXTRAS.filter((e) => norm(e.categoria) === norm(p.categoria) && (e.producto === "*" || norm(e.producto) === norm(p.producto)));
+  return extras.length ? { extras } : null;
+}
+
+function saboresPara(op, i, mitad) {
+  if (op.promo) return SABORES_PROMO.filter((s) => i === 0 || !PROMO_SOLO_PRIMERA.includes(s)).map((s) => [s, 0]);
+  if (mitad) return SABORES_MITAD.map((s) => [s, 0]);
+  return SABORES.filter((s) => s[op.tam + 1] !== null).map((s) => [s[0], s[op.tam + 1]]);
+}
+
+// sel = { pizzas: [{ s1, s2, mitad, leche }] }  o  { extras: [texto, ...] }
+function recargo(p, sel) {
+  const op = opcionesDe(p);
+  if (!op || !op.pizzas || op.promo || !sel) return 0;
+  const z = sel.pizzas[0];
+  if (z.mitad) return RECARGO_MITAD[op.tam];
+  const s = SABORES.find((x) => x[0] === z.s1);
+  return s ? s[op.tam + 1] || 0 : 0;
+}
+
+function textos(sel) {
+  if (!sel) return [];
+  if (sel.extras) return sel.extras;
+  return sel.pizzas.map((z, i) =>
+    (sel.pizzas.length > 1 ? "Pizza " + (i + 1) + ": " : "") +
+    (z.mitad ? "MITAD " + z.s1 + " / MITAD " + z.s2 : z.s1) +
+    (z.leche ? " + LECHERITA" : ""));
+}
+
+function errorDe(p, sel) {
+  const op = opcionesDe(p);
+  if (!op || !op.pizzas) return "";
+  if (!sel || !sel.pizzas || sel.pizzas.length !== op.pizzas) return "Elige el sabor.";
+  for (let i = 0; i < op.pizzas; i++) {
+    const z = sel.pizzas[i], hay = saboresPara(op, i, z.mitad).map((s) => s[0]);
+    const cual = op.pizzas > 1 ? " de la pizza " + (i + 1) : "";
+    if (!hay.includes(z.s1)) return "Elige el sabor" + cual + ".";
+    if (z.mitad && !hay.includes(z.s2)) return "Elige el sabor de la otra mitad.";
+    if (z.mitad && z.s1 === z.s2) return "Elige dos sabores distintos para las mitades.";
+  }
+  return "";
+}
+
+function abrirOpciones(p) {
+  const op = opcionesDe(p), dlg = $("#opciones");
+  const sel = op.pizzas
+    ? { pizzas: Array.from({ length: op.pizzas }, () => ({ s1: "", s2: "", mitad: false, leche: false })) }
+    : { extras: [] };
+  const err = h("p", { class: "op-error", role: "alert" });
+  const ok = h("button", { class: "btn si", type: "button", onclick: () => {
+    const e = errorDe(p, sel);
+    if (e) { err.textContent = e; return; }
+    dlg.close();
+    agregar(p, sel);
+  } });
+  const precio = () => { ok.textContent = "Agregar · " + fmt(p.precio + recargo(p, sel)); err.textContent = ""; };
+
+  const campoSabor = (i, cual, id, titulo) => {
+    const z = sel.pizzas[i], lista = saboresPara(op, i, z.mitad);
+    if (!lista.some((s) => s[0] === z[cual])) z[cual] = "";
+    const s = h("select", { id, onchange: (e) => { z[cual] = e.target.value; precio(); } },
+      h("option", { value: "" }, "Elige el sabor…"),
+      lista.map(([n, x]) => h("option", { value: n }, n + (x ? " (+" + fmt(x) + ")" : ""))));
+    s.value = z[cual];
+    return [h("label", { for: id }, titulo), s];
+  };
+  const check = (id, texto, puesto, alCambiar) => {
+    const c = h("input", { type: "checkbox", id, onchange: (e) => { alCambiar(e.target.checked); precio(); } });
+    c.checked = puesto;
+    return h("label", { class: "check", for: id }, c, h("span", {}, texto));
+  };
+  const grupo = (i) => {
+    const z = sel.pizzas[i], f = h("fieldset"), b = "op-" + i + "-";
+    const pintar = () => {
+      f.replaceChildren(...[
+        op.pizzas > 1 ? h("legend", {}, "Pizza " + (i + 1)) : null,
+        ...campoSabor(i, "s1", b + "s1", z.mitad ? "Primera mitad" : "Sabor"),
+        ...(z.mitad ? campoSabor(i, "s2", b + "s2", "Segunda mitad") : []),
+        op.promo ? null : check(b + "m", "La quiero mitad y mitad" + (RECARGO_MITAD[op.tam] ? " (+" + fmt(RECARGO_MITAD[op.tam]) + ")" : ""), z.mitad,
+          (v) => { z.mitad = v; pintar(); $("#" + b + "m").focus(); }),
+        check(b + "l", "Con lecherita (gratis)", z.leche, (v) => { z.leche = v; })
+      ].filter(Boolean));
+    };
+    pintar();
+    return f;
+  };
+
+  dlg.replaceChildren(
+    h("div", { class: "op-cab" }, h("h2", { id: "op-titulo" }, p.producto)),
+    h("div", { class: "op-cuerpo" }, op.pizzas
+      ? sel.pizzas.map((_, i) => grupo(i))
+      : op.extras.map((e, i) => check("op-x" + i, e.pregunta, false, (v) => {
+          sel.extras = op.extras.map((x) => x.texto).filter((t) => t === e.texto ? v : sel.extras.includes(t));
+        }))),
+    h("div", { class: "op-pie" }, err, h("button", { class: "btn", type: "button", style: "background:none", onclick: () => dlg.close() }, "Cancelar"), ok)
+  );
+  precio();
+  dlg.showModal();
 }
 
 function precioANumero(v) {
@@ -324,7 +487,7 @@ function pintarMenu() {
     const items = productos.filter((p) => p.categoria === cat);
     const det = h("details", { class: "cat" }, h("summary", {}, cat));
     if (/pizza/i.test(cat)) {
-      det.append(h("p", { class: "cat-hint" }, "¿Mitad y mitad o algún cambio? Escríbelo en la nota de la pizza, dentro de “Tu pedido”."));
+      det.append(h("p", { class: "cat-hint" }, "Elige el tamaño y te preguntamos el sabor, mitad y mitad y lecherita."));
     }
     for (const p of items) {
       const ranura = h("div");
@@ -341,44 +504,63 @@ function pintarMenu() {
   }
 }
 
-function stepper(id) {
+function stepper(clave) {
   return h("div", { class: "step" },
-    h("button", { type: "button", "aria-label": "Quitar uno", onclick: () => cambiar(id, -1) }, "−"),
-    h("span", { "aria-live": "polite" }, String(cart[id].qty)),
-    h("button", { type: "button", "aria-label": "Agregar uno", onclick: () => cambiar(id, 1) }, "+")
+    h("button", { type: "button", "aria-label": "Quitar uno", onclick: () => cambiar(clave, -1) }, "−"),
+    h("span", { "aria-live": "polite" }, String(cart[clave].qty)),
+    h("button", { type: "button", "aria-label": "Agregar uno", onclick: () => cambiar(clave, 1) }, "+")
   );
 }
 
 function controlDe(p) {
+  const op = opcionesDe(p);
+  if (op) {
+    const n = Object.values(cart).filter((l) => l.id === p.id).reduce((s, l) => s + l.qty, 0);
+    return h("div", { class: "side" },
+      h("button", { class: "btn", type: "button", "aria-label": (op.pizzas ? "Elegir sabor de " : "Agregar ") + p.producto, onclick: () => abrirOpciones(p) }, op.pizzas ? "Elegir sabor" : "Agregar"),
+      n ? h("span", { class: "en-pedido" }, n + " en tu pedido") : null);
+  }
   if (!cart[p.id]) {
-    return h("button", { class: "btn", type: "button", "aria-label": "Agregar " + p.producto, onclick: () => cambiar(p.id, 1) }, "Agregar");
+    return h("button", { class: "btn", type: "button", "aria-label": "Agregar " + p.producto, onclick: () => agregar(p, null) }, "Agregar");
   }
   return stepper(p.id);
 }
 
-/* ---------- carrito ---------- */
+/* ---------- carrito ----------
+   Cada línea: cart[clave] = { id, sel, qty, note }. La clave incluye lo elegido,
+   así dos pizzas con sabores distintos quedan en líneas separadas. */
 function guardar() { try { localStorage.setItem(KEY, JSON.stringify(cart)); } catch (e) {} }
 function cargarCarrito() {
   cart = {};
   try {
     const g = JSON.parse(localStorage.getItem(KEY) || "{}");
-    for (const [id, l] of Object.entries(g)) if (porId.has(id) && l.qty > 0) cart[id] = { qty: l.qty, note: l.note || "" };
+    for (const [clave, l] of Object.entries(g)) {
+      const p = porId.get(l.id);
+      if (p && l.qty > 0 && !errorDe(p, l.sel)) cart[clave] = { id: l.id, sel: l.sel || null, qty: l.qty, note: l.note || "" };
+    }
   } catch (e) {}
 }
 
-function cambiar(id, d) {
-  const l = cart[id] || { qty: 0, note: "" };
+function agregar(p, sel) {
+  const t = textos(sel).join(" | ");
+  const clave = p.id + (t ? "|" + t : "");
+  if (!cart[clave]) cart[clave] = { id: p.id, sel, qty: 0, note: "" };
+  cambiar(clave, 1);
+}
+
+function cambiar(clave, d) {
+  const l = cart[clave];
+  if (!l) return;
   l.qty += d;
-  if (l.qty <= 0) delete cart[id]; else cart[id] = l;
+  if (l.qty <= 0) delete cart[clave];
   guardar();
-  const r = ranuras.get(id);
-  if (r) r.replaceChildren(controlDe(porId.get(id)));
+  const r = ranuras.get(l.id);
+  if (r) r.replaceChildren(controlDe(porId.get(l.id)));
   pintarCarrito();
 }
 
-function subtotal() {
-  return Object.entries(cart).reduce((s, [id, l]) => s + porId.get(id).precio * l.qty, 0);
-}
+function unitario(l) { const p = porId.get(l.id); return p.precio + recargo(p, l.sel); }
+function subtotal() { return Object.values(cart).reduce((s, l) => s + unitario(l) * l.qty, 0); }
 function costoDomicilio() { return $("#f-entrega").value === "A domicilio" ? CONFIG.domicilio : 0; }
 function total() { return subtotal() + costoDomicilio(); }
 
@@ -390,19 +572,19 @@ function pintarCarrito() {
 
   const cont = $("#lineas");
   cont.replaceChildren();
-  for (const id of ids) {
-    const p = porId.get(id), l = cart[id];
-    const total = h("span", { class: "line-total" }, fmt(p.precio * l.qty));
+  for (const clave of ids) {
+    const l = cart[clave], p = porId.get(l.id), det = textos(l.sel);
     const nota = h("input", {
       class: "nota", type: "text", maxlength: "200", value: l.note,
-      placeholder: "Nota (ej: mitad peperoni y mitad salami, sin cebolla)",
+      placeholder: "Nota (ej: sin cebolla)",
       "aria-label": "Nota para " + p.producto,
-      oninput: (e) => { cart[id].note = e.target.value; guardar(); }
+      oninput: (e) => { l.note = e.target.value; guardar(); }
     });
     cont.append(
       h("div", { class: "line" },
-        h("div", { class: "line-top" }, h("span", { class: "line-name" }, p.producto), total),
-        h("div", { class: "line-ctrl" }, stepper(id), h("span", { style: "color:var(--muted)" }, fmt(p.precio) + " c/u")),
+        h("div", { class: "line-top" }, h("span", { class: "line-name" }, p.producto), h("span", { class: "line-total" }, fmt(unitario(l) * l.qty))),
+        det.length ? h("ul", { class: "detalle" }, det.map((t) => h("li", {}, t))) : null,
+        h("div", { class: "line-ctrl" }, stepper(clave), h("span", { style: "color:var(--muted)" }, fmt(unitario(l)) + " c/u")),
         nota
       )
     );
@@ -462,10 +644,10 @@ let ultimoGuardado = { firma: "", t: 0 };
 function guardarPedido() {
   if (!CONFIG.registro) return;
   const ent = $("#f-entrega").value, pago = $("#f-pago").value;
-  const items = Object.entries(cart).map(([id, l]) => {
-    const pr = porId.get(id);
-    return { producto: pr.producto, cantidad: l.qty, precio: pr.precio, nota: l.note.trim() };
-  });
+  const items = Object.values(cart).map((l) => ({
+    producto: porId.get(l.id).producto, cantidad: l.qty, precio: unitario(l),
+    nota: [...textos(l.sel), l.note.trim()].filter(Boolean).join(" | ")
+  }));
   const datos = {
     cliente: $("#f-nombre").value.trim(),
     telefono: $("#f-tel").value.trim(),
@@ -523,34 +705,33 @@ function fallo(msg, campo) {
   if (campo) { $(campo).focus(); }
 }
 
+/* Mensaje pensado para imprimir en el tiquete, en el orden en que se despacha */
 function construirMensaje() {
-  const ent = $("#f-entrega").value;
-  const pago = $("#f-pago").value;
-  const fecha = new Date().toLocaleString("es-CO", { timeZone: "America/Bogota", dateStyle: "short", timeStyle: "short" });
-  const L = [];
-  L.push("PEDIDO KOSIAKA");
-  L.push("Fecha: " + fecha);
-  L.push("------------------------------");
-  L.push("Cliente: " + $("#f-nombre").value.trim());
-  L.push("WhatsApp: " + $("#f-tel").value.trim());
-  L.push("Entrega: " + ent);
+  const ent = $("#f-entrega").value, pago = $("#f-pago").value, raya = "------------------------------";
+  const hora = new Date().toLocaleTimeString("es-CO", { timeZone: "America/Bogota", hour: "numeric", minute: "2-digit" });
+  const L = ["PEDIDO KOSIAKA - " + hora];
+  L.push(ent === "A domicilio" ? "DOMICILIO" : ent === "Comer dentro del local" ? "COMER EN MESA" : "RECOGER EN EL LOCAL");
+  L.push("");
   if (ent === "A domicilio") L.push("Dirección: " + $("#f-dir").value.trim());
   if (ent === "Comer dentro del local") L.push("Mesa: " + $("#f-mesa").value.trim());
-  let p = "Pago: " + (pago === "Llave" ? "Llave (otros bancos)" : pago);
-  if (pago === "Efectivo" && pagaCon()) p += " - paga con " + fmt(pagaCon()) + " (devolver " + fmt(Math.max(0, pagaCon() - total())) + ")";
-  L.push(p);
-  L.push("------------------------------");
-  for (const [id, l] of Object.entries(cart)) {
-    const pr = porId.get(id);
-    L.push(l.qty + " x " + pr.producto + " - " + fmt(pr.precio * l.qty));
-    if (l.note.trim()) L.push("    Nota: " + l.note.trim());
+  L.push("Celular: " + $("#f-tel").value.trim());
+  L.push("Nombre: " + $("#f-nombre").value.trim());
+  L.push(raya);
+  for (const l of Object.values(cart)) {
+    L.push(l.qty + " x " + porId.get(l.id).producto + " - " + fmt(unitario(l) * l.qty));
+    for (const t of textos(l.sel)) L.push("   > " + t);
+    if (l.note.trim()) L.push("   > Nota: " + l.note.trim());
   }
-  L.push("------------------------------");
-  L.push("Subtotal: " + fmt(subtotal()));
+  L.push(raya);
   if (costoDomicilio()) L.push("Domicilio: " + fmt(costoDomicilio()));
   L.push("TOTAL: " + fmt(total()));
+  L.push("Pago: " + (pago === "Llave" ? "Llave (otros bancos)" : pago));
+  if (pago === "Efectivo") {
+    L.push("Paga con: " + fmt(pagaCon()));
+    L.push("Devuelta: " + fmt(Math.max(0, pagaCon() - total())));
+  }
   const obs = $("#f-obs").value.trim();
-  if (obs) { L.push("------------------------------"); L.push("Especificaciones: " + obs); }
+  if (obs) L.push("", "", "", "- - - - - - - - - - - - - - -", "OBSERVACIONES: " + obs);
   return L.join("\n");
 }
 
