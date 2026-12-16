@@ -211,6 +211,10 @@
         <input type="checkbox" id="f-ok">
         <span>Autorizo el uso de mis datos para gestionar este pedido.</span>
       </label>
+      <label class="check" for="f-promo">
+        <input type="checkbox" id="f-promo">
+        <span>Quiero recibir promociones de Kosiaka por WhatsApp <small>(opcional)</small></span>
+      </label>
 
       <p id="error" role="alert"></p>
       <button type="button" class="btn" id="enviar">Enviar pedido por WhatsApp</button>
@@ -616,26 +620,18 @@ function actualizarEntrega() {
   buscarDireccion();
 }
 
-/* ---------- dirección recordada por número de WhatsApp ---------- */
-const dirCache = {};
+/* ---------- dirección recordada: queda solo en el celular del cliente ---------- */
+const KEY_DIR = "kosiaka_direcciones";
 let dirTocada = false;
-
-async function buscarDireccion() {
-  if (!CONFIG.registro || $("#f-entrega").value !== "A domicilio" || dirTocada) return;
-  const tel = $("#f-tel").value.replace(/\D/g, "").slice(-10);
-  if (tel.length < 10) return;
-  try {
-    if (!(tel in dirCache)) {
-      const r = await fetch(CONFIG.registro + "?accion=cliente&tel=" + tel);
-      const d = await r.json();
-      dirCache[tel] = d.encontrado ? String(d.direccion || "") : "";
-    }
-    const dir = dirCache[tel];
-    if (dir && !dirTocada && !$("#f-dir").value) {
-      $("#f-dir").value = dir;
-      $("#aviso-dir").classList.remove("oculto");
-    }
-  } catch (e) { /* sin conexión con la hoja: el cliente escribe su dirección */ }
+function direcciones() { try { return JSON.parse(localStorage.getItem(KEY_DIR) || "{}") || {}; } catch (e) { return {}; } }
+function recordarDireccion() {
+  if ($("#f-entrega").value !== "A domicilio") return;
+  try { localStorage.setItem(KEY_DIR, JSON.stringify({ ...direcciones(), [telefono()]: direccion() })); } catch (e) {}
+}
+function buscarDireccion() {
+  if ($("#f-entrega").value !== "A domicilio" || dirTocada || $("#f-dir").value) return;
+  const dir = direcciones()[telefono()];
+  if (dir) { $("#f-dir").value = dir; $("#aviso-dir").classList.remove("oculto"); }
 }
 
 /* ---------- guardar el pedido en la hoja ---------- */
@@ -661,6 +657,7 @@ function guardarPedido(k) {
     domicilio: costoDomicilio(),
     total: total(),
     observaciones: $("#f-obs").value.trim(),
+    promociones: $("#f-promo").checked,
     items: items
   };
   const firma = JSON.stringify(datos);
@@ -784,6 +781,7 @@ async function enviar() {
     if (ultimoK.firma !== firma || !ultimoK.k) ultimoK = { firma, k: await pedirConsecutivo() };
     const url = "https://wa.me/" + CONFIG.whatsapp + "?text=" + encodeURIComponent(construirMensaje(ultimoK.k));
     guardarPedido(ultimoK.k);
+    recordarDireccion();
     $("#confirmacion").classList.remove("oculto");
     const w = window.open(url, "_blank");
     if (!w) window.location.href = url;

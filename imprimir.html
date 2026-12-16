@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Impresión Kosiaka</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:17px/1.45 system-ui,"Segoe UI",sans-serif;background:#fff;color:#1b1b1b}
+header{background:#ffc52e;padding:20px;border-bottom:3px solid #1b1b1b}h1{margin:0;font-size:28px}main{padding:20px;max-width:720px}
+#estado{font-weight:700;margin:6px 0 0}.mal{background:#c31f35!important;color:#fff}
+button,input{font:700 17px system-ui,sans-serif;min-height:46px;padding:9px 16px;border:2px solid #1b1b1b;border-radius:8px;background:#fff;color:#1b1b1b}
+button{cursor:pointer}#ir{background:#1b1b1b;color:#ffc52e}input{width:100%;max-width:340px;font-weight:400}
+label{display:block;font-weight:700;margin-bottom:12px}ul{list-style:none;padding:0}li{display:flex;gap:12px;justify-content:space-between;align-items:center;border-top:1px solid #ccc;padding:10px 0}
+[hidden]{display:none!important}#tiquete{display:none}
+@media print{@page{size:80mm auto;margin:0}header,main{display:none!important}
+#tiquete{display:block;width:72mm;padding:2mm 1mm 8mm 3mm;font:15px/1.3 Arial,sans-serif;color:#000;overflow-wrap:anywhere}
+#tiquete .k{font-size:34px;font-weight:700;line-height:1}#tiquete .g{font-size:18px;font-weight:700}#tiquete .e{margin-top:3mm}#tiquete .o{padding-left:4mm;font-weight:700}#tiquete .r{border-top:1px dashed #000;margin:3mm 0}}
+</style></head><body>
+<header id="cab"><h1>Impresión Kosiaka</h1><p id="estado" role="status">Detenida</p></header>
+<main>
+<form id="inicio"><label id="l-clave" for="clave">Clave de impresión<br><input id="clave" type="password" autocomplete="off"></label>
+<button id="ir">Empezar a imprimir</button></form>
+<section id="lista" hidden><h2>Pedidos de esta noche</h2><ul id="ped"></ul></section>
+</main>
+<div id="tiquete"></div>
+<script>
+{
+const URL_HOJA="https://script.google.com/macros/s/AKfycby-kSNs5T7eISWXSrxWZKhLzTH7b3DlCUTbI60J5U54u8bA8uCt13wtounNiC4d9VZo/exec";
+const CADA=12000, $=s=>document.querySelector(s), fmt=n=>"$"+Number(n).toLocaleString("es-CO");
+let clave="",audio,ocupado=false,fallas=0;
+const leer=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}}, poner=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const hechos=new Set(leer("k_impresos",[]));   // evita imprimir dos veces si falla el aviso a la hoja
+const estado=(t,mal)=>{$("#estado").textContent=t;$("#cab").classList.toggle("mal",!!mal)};
+const hora=m=>new Date(m).toLocaleTimeString("es-CO",{timeZone:"America/Bogota",hour:"numeric",minute:"2-digit"});
+async function pedir(x){
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),25000);
+  try{return await(await fetch(URL_HOJA,{method:"POST",body:JSON.stringify({...x,clave}),signal:c.signal})).json()}finally{clearTimeout(t)}
+}
+function sonar(){try{[0,.25,.5].forEach(d=>{const o=audio.createOscillator(),g=audio.createGain();o.frequency.value=880;g.gain.value=.4;o.connect(g).connect(audio.destination);o.start(audio.currentTime+d);o.stop(audio.currentTime+d+.15)})}catch(e){}}
+function imprimir(x,copia){
+  const p=x.pedido,T=$("#tiquete");T.replaceChildren();
+  const l=(t,c="")=>{const d=document.createElement("div");d.className=c;d.textContent=t;T.append(d)};
+  if(copia)l("COPIA");
+  l(p.k||"SIN NÚMERO","k");l("Hora: "+hora(x.marca));
+  l(/domicilio/i.test(p.entrega)?"DOMICILIO":/comer/i.test(p.entrega)?"COMER EN EL LOCAL":"RECOGER EN EL LOCAL","g e");
+  if(p.direccion)l(p.direccion,"g");if(p.mesa)l("Mesa: "+p.mesa,"g");
+  l("Número: "+p.tel,"e");l("Nombre: "+p.cliente);l("","r");
+  p.items.forEach(i=>{l(i.cantidad+" × "+i.producto+" — "+fmt(i.precio)+(i.cantidad>1?" c/u":""),"g");(i.nota||"").split(" | ").filter(Boolean).forEach(n=>l("> "+n,"o"))});
+  l("","r");l("Total: "+fmt(p.total),"g");l("Pago: "+p.pago);
+  if(p.pago==="Efectivo"){l("Paga con: "+fmt(p.paga_con));l("Devuelta: "+fmt(Math.max(0,p.paga_con-p.total)),"g")}
+  if(p.obs){l("","r");l("EXTRAS:","g");l(p.obs,"g")}
+  l("","r");l("Confirmar en WhatsApp antes de preparar.");
+  window.print();
+}
+async function revisar(){
+  if(ocupado||!clave)return;ocupado=true;
+  try{
+    const r=await pedir({accion:"cola"});
+    if(!r.ok){if(r.error==="clave"){clave="";poner("k_clave","");$("#inicio").hidden=$("#l-clave").hidden=false;$("#lista").hidden=true;estado("La clave no es correcta",true);return}throw 0}
+    fallas=0;estado("Funcionando · última revisión "+hora(Date.now()));
+    const nuevos=r.pedidos.filter(x=>!x.impreso);
+    if(nuevos.some(x=>!hechos.has(x.id)))sonar();
+    for(const x of nuevos){
+      if(!hechos.has(x.id)){imprimir(x);hechos.add(x.id);poner("k_impresos",[...hechos].slice(-300))}
+      await pedir({accion:"impreso",id:x.id}).catch(()=>{});
+    }
+    $("#ped").replaceChildren(...r.pedidos.slice().reverse().map(x=>{const li=document.createElement("li"),s=document.createElement("span"),b=document.createElement("button");
+      s.textContent=(x.pedido.k||"—")+" · "+hora(x.marca)+" · "+x.pedido.cliente+" · "+fmt(x.pedido.total);b.textContent="Reimprimir";b.onclick=()=>imprimir(x,true);li.append(s,b);return li}));
+  }catch(e){if(++fallas>1)estado("Sin conexión con la hoja. Sigo intentando…",true)}
+  finally{ocupado=false}
+}
+if(leer("k_clave","")){$("#l-clave").hidden=true}
+$("#inicio").onsubmit=e=>{e.preventDefault();clave=$("#clave").value.trim()||leer("k_clave","");if(!clave)return estado("Escribe la clave",true);
+  poner("k_clave",clave);audio=new(window.AudioContext||window.webkitAudioContext)();sonar();
+  $("#inicio").hidden=true;$("#lista").hidden=false;estado("Conectando…");revisar();
+  if(!window.reloj){window.reloj=new Worker(URL.createObjectURL(new Blob(["setInterval(()=>postMessage(0),"+CADA+")"])));window.reloj.onmessage=revisar}};
+}
+</script></body></html>
