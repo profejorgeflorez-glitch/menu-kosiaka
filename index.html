@@ -192,11 +192,12 @@
         <input type="text" id="f-mesa" inputmode="numeric">
       </div>
 
-      <label for="f-pago">Tipo de pago</label>
+      <label for="f-pago">¿Cómo vas a pagar?</label>
       <select id="f-pago">
         <option value="">Selecciona…</option>
         <option value="Efectivo">Efectivo</option>
-        <option value="Transferencia">Transferencia</option>
+        <option value="Transferencia Nequi">Transferir desde Nequi</option>
+        <option value="Transferencia Llave">Transferir desde Bancolombia u otros bancos</option>
       </select>
       <div id="pago-info" class="pago-info oculto"></div>
 
@@ -251,7 +252,8 @@ const CONFIG = {
   domicilio: 5500,                     // costo del domicilio
   registro: "https://script.google.com/macros/s/AKfycby-kSNs5T7eISWXSrxWZKhLzTH7b3DlCUTbI60J5U54u8bA8uCt13wtounNiC4d9VZo/exec", // hoja "Pedidos Kosiaka"
   pagos: {
-    Transferencia: { titulo: "Transfiere a esta llave (NO es Nequi):", numero: "3017482600", titular: "Jor Alb flo arc" }
+    "Transferencia Nequi": { titulo: "Transfiere a este Nequi:", numero: "3017482600", titular: "Jor Alb flo arc" },
+    "Transferencia Llave": { titulo: "Transfiere a esta llave:", numero: "3017482600", titular: "Jor Alb flo arc" }
   }
 };
 
