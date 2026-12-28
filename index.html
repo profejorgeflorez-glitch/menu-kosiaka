@@ -539,10 +539,23 @@ function controlDe(p) {
 /* ---------- carrito ----------
    Cada línea: cart[clave] = { id, sel, qty, note }. La clave incluye lo elegido,
    así dos pizzas con sabores distintos quedan en líneas separadas. */
-function guardar() { try { localStorage.setItem(KEY, JSON.stringify(cart)); } catch (e) {} }
+const KEY_HORA = KEY + "_hora", KEY_ENVIADO = KEY + "_enviado";
+function guardar() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(cart));
+    localStorage.setItem(KEY_HORA, String(Date.now()));
+    localStorage.removeItem(KEY_ENVIADO);
+  } catch (e) {}
+}
+// Un pedido ya enviado (hace más de 10 minutos) o abandonado hace más de 12 horas no vuelve a aparecer
+function carritoVencido() {
+  const hace = (k) => Date.now() - Number(localStorage.getItem(k) || 0);
+  return hace(KEY_HORA) > 12 * 3600000 || (localStorage.getItem(KEY_ENVIADO) && hace(KEY_ENVIADO) > 10 * 60000);
+}
 function cargarCarrito() {
   cart = {};
   try {
+    if (carritoVencido()) { localStorage.removeItem(KEY); return; }
     const g = JSON.parse(localStorage.getItem(KEY) || "{}");
     for (const [clave, l] of Object.entries(g)) {
       const p = porId.get(l.id);
@@ -791,6 +804,7 @@ async function enviar() {
     const url = "https://wa.me/" + CONFIG.whatsapp + "?text=" + encodeURIComponent(construirMensaje(ultimoK.k));
     guardarPedido(ultimoK.k);
     recordarDireccion();
+    try { localStorage.setItem(KEY_ENVIADO, String(Date.now())); } catch (e) {}
     $("#confirmacion").classList.remove("oculto");
     const w = window.open(url, "_blank");
     if (!w) window.location.href = url;
